@@ -81,7 +81,16 @@
       return this.startPromise;
     }
 
-    _dead(msg) { this.client = null; this.transport = null; this.onStatus('error', msg); }
+    _dead(msg) {
+      const c = this.client;
+      this.client = null;
+      this.transport = null;
+      this.startPromise = null;
+      this.busy = Promise.resolve();
+      if (c && typeof c.abortPending === 'function') c.abortPending(msg || 'Engine worker stopped');
+      else if (c) { try { c.quit(); } catch (_) { /* ignore */ } }
+      this.onStatus('error', msg);
+    }
 
     _applyOne(client, name, value) {
       if (!client.hasOption(name)) return null;   // never send options Patricia does not advertise
@@ -120,7 +129,12 @@
     async stop() {
       if (!this.client || !this.client.searching) return;
       this.client.stop();
-      await this.busy;
+      let timer;
+      await Promise.race([
+        this.busy,
+        new Promise((resolve) => { timer = setTimeout(resolve, 2500); }),
+      ]);
+      clearTimeout(timer);
     }
 
     newGame() { if (this.client && !this.client.searching) this.client.newGame(); }

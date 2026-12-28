@@ -561,7 +561,9 @@
       }
 
       if (!res.ok) {
-        showToast('Patricia: ' + (res.error || 'Analysis failed'), true);
+        // Allow retry on transient engine/offscreen errors after a brief cooldown
+        lastFen = null;
+        showToast('Resick: ' + (res.error || 'Analysis failed'), true);
         return;
       }
 
@@ -571,11 +573,16 @@
     } catch (err) {
       if (!active || token !== activeRequestToken || lastFen !== stateKey) return;
       const msg = err && err.message ? err.message : String(err);
+      if (/Extension context invalidated/i.test(msg)) {
+        deactivate();
+        return;
+      }
       if (/message port closed|Receiving end does not exist/i.test(msg)) {
         lastFen = null;
         return;
       }
-      showToast('Patricia: ' + msg, true);
+      lastFen = null;
+      showToast('Resick: ' + msg, true);
     }
   }
 

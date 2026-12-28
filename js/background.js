@@ -10,6 +10,7 @@ const STORAGE_KEY = 'activeTabIds';
 const activeTabs = new Map(); // tabId -> { requestSeq }
 let offscreenCreating = null;
 let loadedPromise = null;
+let globalSeq = Date.now() * 100;
 
 async function loadActiveTabs() {
   if (!loadedPromise) {
@@ -80,16 +81,24 @@ async function ensureOffscreen() {
 }
 
 async function sendToOffscreen(msg) {
-  await ensureOffscreen();
-  try {
-    const res = await chrome.runtime.sendMessage(msg);
-    if (res !== undefined) return res;
-  } catch (err) {
-    if (!/Receiving end does not exist|message port closed/i.test(String(err && err.message))) throw err;
+  let lastErr = null;
+  const delays = [0, 80, 200, 400, 700];
+  for (let i = 0; i < delays.length; i++) {
+    if (delays[i]) await new Promise((r) => setTimeout(r, delays[i]));
+    await ensureOffscreen();
+    try {
+      const res = await chrome.runtime.sendMessage(msg);
+      if (res !== undefined) return res;
+      lastErr = new Error('Offscreen document returned no response');
+    } catch (err) {
+      lastErr = err;
+      const text = String(err && err.message);
+      if (!/Receiving end does not exist|message port closed|Extension context/i.test(text)) {
+        throw err;
+      }
+    }
   }
-  await new Promise((r) => setTimeout(r, 60));
-  await ensureOffscreen();
-  return await chrome.runtime.sendMessage(msg);
+  throw lastErr || new Error('Could not reach offscreen engine');
 }
 
 async function stopOffscreenIfPresent() {
@@ -141,43 +150,47 @@ if (chrome.contextMenus) {
   });
 }
 
-chrome.action.onClicked.addListener(async (tab) => {
-  if (!tab || !tab.id) return;
-  const tabId = tab.id;
+async function toggleTabLive(tabId, url) {
   await loadActiveTabs();
-
-  if (!isSupportedUrl(tab.url)) {
-    await setBadge(tabId, 'N/A', '#6b6b66', 'Patricia: Open Chess.com or Lichess.org to suggest moves (right-click for offline analysis)');
+  if (!isSupportedUrl(url)) {
+    await setBadge(tabId, 'N/A', '#6b6b66', 'Resick: Open Chess.com or Lichess.org to suggest moves');
     setTimeout(() => {
       if (!activeTabs.has(tabId)) {
-        setBadge(tabId, '', null, 'Toggle Patricia move suggestion on this board');
+        setBadge(tabId, '', null, 'Toggle Resick move suggestion on this board');
       }
     }, 2500);
-    return;
+    return { active: false };
   }
 
   if (activeTabs.has(tabId)) {
     activeTabs.delete(tabId);
     saveActiveTabs();
-    await setBadge(tabId, '', null, 'Toggle Patricia move suggestion on this board');
+    await setBadge(tabId, '', null, 'Toggle Resick move suggestion on this board');
     chrome.tabs.sendMessage(tabId, { target: 'content', type: 'deactivate' }).catch(() => {});
     if (activeTabs.size === 0) {
       stopOffscreenIfPresent();
     }
-    return;
+    return { active: false };
   }
 
   activeTabs.set(tabId, { requestSeq: 0 });
   saveActiveTabs();
-  await setBadge(tabId, '...', '#d9a400', 'Patricia: Reading board...');
+  await setBadge(tabId, '...', '#d9a400', 'Resick: Reading board...');
   try {
     await sendToTab(tabId, { target: 'content', type: 'activate' });
+    return { active: true };
   } catch (err) {
     activeTabs.delete(tabId);
     saveActiveTabs();
     const msg = err && err.message ? err.message : String(err);
-    await setBadge(tabId, 'ERR', '#c0392b', 'Patricia error: ' + msg);
+    await setBadge(tabId, 'ERR', '#c0392b', 'Resick error: ' + msg);
+    throw err;
   }
+}
+
+chrome.action.onClicked.addListener(async (tab) => {
+  if (!tab || !tab.id) return;
+  toggleTabLive(tab.id, tab.url).catch(() => {});
 });
 
 chrome.tabs.onRemoved.addListener(async (tabId) => {
@@ -194,7 +207,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
   if (changeInfo.url && !isSupportedUrl(changeInfo.url)) {
     activeTabs.delete(tabId);
     saveActiveTabs();
-    setBadge(tabId, '', null, 'Toggle Patricia move suggestion on this board');
+    setBadge(tabId, '', null, 'Toggle Resick move suggestion on this board');
     if (activeTabs.size === 0) stopOffscreenIfPresent();
   } else if (changeInfo.status === 'complete' || changeInfo.url) {
     sendToTab(tabId, { target: 'content', type: 'activate' }).catch(() => {});
@@ -203,6 +216,27 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || msg.target !== 'background') return false;
+  if (msg.type === 'engine-status') return false;
+
+  if (msg.type === 'open-offline') {
+    openOfflineBoard().catch(() => {});
+    sendResponse({ ok: true });
+    return false;
+  }
+
+  if (msg.type === 'get-tab-state') {
+    loadActiveTabs().then(() => {
+      sendResponse({ ok: true, active: activeTabs.has(msg.tabId) });
+    });
+    return true;
+  }
+
+  if (msg.type === 'toggle-live') {
+    toggleTabLive(msg.tabId, msg.url)
+      .then((res) => sendResponse(Object.assign({ ok: true }, res)))
+      .catch((err) => sendResponse({ ok: false, error: err && err.message ? err.message : String(err) }));
+    return true;
+  }
 
   if (msg.type === 'analyse-fen') {
     const tabId = sender.tab && sender.tab.id;
@@ -218,9 +252,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
 
       const state = activeTabs.get(tabId);
-      const requestId = ++state.requestSeq;
+      const requestId = ++globalSeq;
+      state.requestSeq = requestId;
 
-      await setBadge(tabId, '...', '#2f7bd9', 'Patricia: Analysing position...');
+      await setBadge(tabId, '...', '#2f7bd9', 'Resick: Analysing position...');
       const res = await sendToOffscreen({
         target: 'offscreen',
         type: 'analyse',
@@ -235,7 +270,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
       if (!res || !res.ok) {
         const errText = (res && res.error) || 'Engine returned no response';
-        await setBadge(tabId, 'ERR', '#c0392b', 'Patricia error: ' + errText);
+        await setBadge(tabId, 'ERR', '#c0392b', 'Resick error: ' + errText);
         return { ok: false, error: errText };
       }
 
@@ -244,7 +279,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
 
       const label = (msg.sanHint || res.bestmove).slice(0, 4);
-      await setBadge(tabId, label, '#2e9e5b', 'Patricia suggestion: ' + res.bestmove);
+      await setBadge(tabId, label, '#2e9e5b', 'Resick suggestion: ' + res.bestmove);
       return res;
     })()
       .then((res) => sendResponse(res))
@@ -254,7 +289,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
         const errText = err && err.message ? err.message : String(err);
-        await setBadge(tabId, 'ERR', '#c0392b', 'Patricia error: ' + errText);
+        await setBadge(tabId, 'ERR', '#c0392b', 'Resick error: ' + errText);
         sendResponse({ ok: false, error: errText });
       });
     return true;
@@ -266,14 +301,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   loadActiveTabs().then(() => {
     if (!activeTabs.has(tabId)) return;
     if (msg.type === 'no-board') {
-      setBadge(tabId, '--', '#6b6b66', 'Patricia: No board detected on page yet');
+      setBadge(tabId, '--', '#6b6b66', 'Resick: No board detected on page yet');
     } else if (msg.type === 'waiting-turn') {
       activeTabs.get(tabId).requestSeq++;
-      setBadge(tabId, 'WAIT', '#6b6b66', "Patricia: Waiting for opponent's move");
+      setBadge(tabId, 'WAIT', '#6b6b66', "Resick: Waiting for opponent's move");
       stopOffscreenIfPresent();
     } else if (msg.type === 'game-over') {
       activeTabs.get(tabId).requestSeq++;
-      setBadge(tabId, 'END', '#6b6b66', 'Patricia: ' + (msg.status || 'Game over'));
+      setBadge(tabId, 'END', '#6b6b66', 'Resick: ' + (msg.status || 'Game over'));
     }
   });
 

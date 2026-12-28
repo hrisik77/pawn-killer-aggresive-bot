@@ -35,14 +35,14 @@
   }
 
   async function handleAnalyse(msg) {
-    const reqId = msg.requestId || ++latestRequestId;
-    latestRequestId = Math.max(latestRequestId, reqId);
+    const myId = ++latestRequestId;
+    const callerReqId = msg.requestId;
 
     if (engine.searching) {
       await engine.stop();
     }
-    if (reqId !== latestRequestId) {
-      return { ok: true, aborted: true, requestId: reqId };
+    if (myId !== latestRequestId) {
+      return { ok: true, aborted: true, requestId: callerReqId };
     }
 
     const limit = msg.depth
@@ -50,14 +50,14 @@
       : { movetime: msg.movetimeMs || DEFAULT_MOVETIME_MS };
 
     const result = await engine.analyse({ fen: msg.fen }, limit);
-    if (reqId !== latestRequestId || result.aborted) {
-      return { ok: true, aborted: true, requestId: reqId };
+    if (myId !== latestRequestId || result.aborted) {
+      return { ok: true, aborted: true, requestId: callerReqId };
     }
     const topLine = result.lines && result.lines[1] ? result.lines[1] : null;
     return {
       ok: true,
       aborted: false,
-      requestId: reqId,
+      requestId: callerReqId,
       bestmove: result.bestmove || null,
       ponder: result.ponder || null,
       score: topLine ? topLine.score : null,
@@ -69,11 +69,18 @@
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg || msg.target !== 'offscreen') return false;
 
+    if (msg.type === 'ping') {
+      sendResponse({ ok: true, loaded: engine.loaded, searching: engine.searching });
+      return false;
+    }
+
     if (msg.type === 'analyse') {
       handleAnalyse(msg)
         .then((res) => sendResponse(res))
         .catch((err) => {
           const message = err && err.message ? err.message : String(err);
+          // Recover cleanly on next request if worker got stuck or crashed
+          engine.unload().catch(() => {});
           sendResponse({ ok: false, requestId: msg.requestId, error: message + hint(message) });
         });
       return true;

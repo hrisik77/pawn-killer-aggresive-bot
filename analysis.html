@@ -3,35 +3,210 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Patricia Offline Analysis</title>
+<title>Resick Chess Studio — Analyst</title>
 <link rel="stylesheet" href="css/analysis.css">
 </head>
 <body>
-<header>
-  <h1>Patricia offline analysis</h1>
-  <div id="status" class="status" role="status" aria-live="polite"><span class="dot idle" id="dot"></span><span id="statusText">Engine not loaded</span></div>
+<div class="bg-orb orb-1" aria-hidden="true"></div>
+<div class="bg-orb orb-2" aria-hidden="true"></div>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark" aria-hidden="true">
+      <img src="assets/patricia-avatar.png" alt="" class="brand-avatar">
+    </div>
+    <div>
+      <h1>Resick <span class="brand-accent">Studio</span></h1>
+      <p class="subtitle">WebAssembly Chess Analyst</p>
+    </div>
+  </div>
+
+  <div class="topbar-right"></div>
 </header>
 
-<main>
-  <section class="left">
-    <div class="board-wrap">
-      <div id="evalbar" title="Evaluation (White's perspective)"><div id="evalfill"></div></div>
-      <div id="board" aria-label="Chess board"></div>
+<main class="workspace">
+  <!-- LEFT: BOARD + EVAL + CONTROLS + EVAL GRAPH -->
+  <section class="board-column">
+    <div class="board-stage" id="boardStage">
+      <div id="evalbar" title="Evaluation (White's perspective)">
+        <div id="evalfill"></div>
+        <span id="evalBarLabel" class="eval-bar-label">0.0</span>
+      </div>
+
+      <div class="board-shell" id="boardShell">
+        <div id="board" aria-label="Chess board"></div>
+        <svg id="boardArrow" class="board-arrow" viewBox="0 0 800 800" aria-hidden="true"></svg>
+        <div id="fxLayer" class="fx-layer" aria-hidden="true"></div>
+        <div id="badgeLayer" class="badge-layer" aria-hidden="true"></div>
+        <div id="boardFlash" class="board-flash" aria-hidden="true"></div>
+      </div>
     </div>
-    <div class="nav">
-      <button id="btnStart" title="First position">⏮</button>
-      <button id="btnPrev" title="Previous (←)">◀</button>
-      <button id="btnNext" title="Next (→)">▶</button>
-      <button id="btnEnd" title="Last position">⏭</button>
-      <button id="btnFlip" title="Flip board">⇅ Flip</button>
+
+    <div class="transport">
+      <div class="transport-group">
+        <button id="btnStart" class="icon-btn" title="First position (Home)">⏮</button>
+        <button id="btnPrev" class="icon-btn" title="Previous move (←)">◀</button>
+        <button id="btnAutoPlay" class="play-btn" title="Auto-play (pauses on Brilliant, Inaccuracy, Mistake, or Blunder)">▶ Play</button>
+        <button id="btnNext" class="icon-btn" title="Next move (→)">▶</button>
+        <button id="btnEnd" class="icon-btn" title="Last position (End)">⏭</button>
+      </div>
+      <div class="transport-group">
+        <button id="btnReplayFx" class="ghost-btn" title="Replay move animation" hidden>✨ Replay FX</button>
+        <button id="btnFlip" class="ghost-btn" title="Flip board">⇅ Flip</button>
+      </div>
     </div>
-    <div id="fenNow" class="mono small"></div>
-    <div id="moves" class="moves" aria-label="Moves"></div>
+
+    <!-- Eval Advantage Graph -->
+    <div class="card graph-card">
+      <div class="card-head">
+        <h2>Advantage Graph</h2>
+        <span id="graphHint" class="small">Run “Analyse whole game” to plot</span>
+      </div>
+      <svg id="evalGraph" class="eval-graph" viewBox="0 0 480 86" preserveAspectRatio="none" role="img" aria-label="Evaluation graph">
+        <line x1="0" y1="43" x2="480" y2="43" class="graph-mid"/>
+        <path id="graphFill" class="graph-fill" d=""></path>
+        <path id="graphLine" class="graph-line" d=""></path>
+        <line id="graphCursor" class="graph-cursor" x1="0" y1="0" x2="0" y2="86" hidden></line>
+        <g id="graphDots"></g>
+      </svg>
+    </div>
+
+    <div class="fen-strip">
+      <span id="turnPill" class="turn-pill w">White to move</span>
+      <span class="fen-tag">FEN</span>
+      <span id="fenNow" class="mono small truncate"></span>
+    </div>
   </section>
 
-  <section class="right">
+  <!-- RIGHT: PATRICIA ANALYST + REVIEW + MOVES + ENGINE + SETUP -->
+  <section class="side-column">
+    <!-- PATRICIA HERO ANALYST CARD -->
+    <div class="card patricia-card" id="patriciaCard" data-mood="idle">
+      <div class="patricia-avatar-wrap">
+        <div class="pat-frame">
+          <img src="assets/patricia-avatar.png" alt="Resick Analyst" class="pat-avatar-img">
+          <div class="pat-avatar-ring" aria-hidden="true"></div>
+          <div class="pat-avatar-fx" aria-hidden="true"></div>
+        </div>
+        <div id="patMoodPill" class="mood-pill">Watching</div>
+      </div>
+
+      <div class="patricia-body">
+        <div class="patricia-head">
+          <div>
+            <div class="patricia-name">Resick</div>
+            <div class="patricia-role">Lead Chess Analyst</div>
+          </div>
+          <div id="moveClassPill" class="class-pill" hidden>
+            <span id="moveClassSym" class="sym"></span>
+            <span id="moveClassLbl"></span>
+          </div>
+        </div>
+        <p id="patComment" class="pat-comment">Meow... I mean, hello. I like chess. Do you want to play a game? I love to play.</p>
+        <div class="pat-metrics">
+          <div class="metric">
+            <span class="k">Best move</span>
+            <span id="best" class="v mono">–</span>
+          </div>
+          <div class="metric">
+            <span class="k">Evaluation</span>
+            <span id="evalTxt" class="v mono">–</span>
+          </div>
+          <div class="metric">
+            <span class="k">Move loss</span>
+            <span id="moveLoss" class="v mono">–</span>
+          </div>
+        </div>
+        <div class="small mono" id="stats"></div>
+      </div>
+    </div>
+
+    <!-- GAME REVIEW SUMMARY (Chess.com style) -->
+    <div class="card review-card" id="reviewCard">
+      <div class="card-head">
+        <h2>Game Review</h2>
+        <span class="small">Accuracy &amp; Estimated Rating</span>
+      </div>
+
+      <div class="review-players">
+        <div class="rv-player white">
+          <div class="rv-label">White</div>
+          <div class="rv-acc" id="accW">–</div>
+          <div class="rv-rating">Est. <strong id="ratingW">–</strong></div>
+        </div>
+        <div class="rv-vs">VS</div>
+        <div class="rv-player black">
+          <div class="rv-label">Black</div>
+          <div class="rv-acc" id="accB">–</div>
+          <div class="rv-rating">Est. <strong id="ratingB">–</strong></div>
+        </div>
+      </div>
+
+      <div class="review-table" id="classGrid"></div>
+    </div>
+
+    <!-- ANALYSIS CONTROLS & PV LINES -->
     <div class="card">
-      <h2>Position</h2>
+      <div class="card-head">
+        <h2>Engine Analysis</h2>
+        <label class="inline small"><input id="follow" type="checkbox" checked> Auto-follow</label>
+      </div>
+      <div class="row wrap">
+        <label>Mode
+          <select id="mode">
+            <option value="time" selected>Move time</option>
+            <option value="depth">Depth</option>
+            <option value="infinite">Infinite</option>
+          </select>
+        </label>
+        <label id="depthLbl" hidden>Depth <input id="depth" type="number" min="1" max="40" value="10"></label>
+        <label id="timeLbl">Seconds <input id="seconds" type="number" min="0.1" max="600" step="0.1" value="0.5"></label>
+        <label>Review speed
+          <select id="reviewSpeed" title="Speed preset for Review game">
+            <option value="turbo" selected>⚡ Turbo (0.12s)</option>
+            <option value="fast">🚀 Fast (0.25s)</option>
+            <option value="balanced">⚖ Balanced (0.5s)</option>
+            <option value="deep">🧠 Deep (1.2s)</option>
+          </select>
+        </label>
+        <button id="btnStartA" class="primary">Analyse</button>
+        <button id="btnStopA" disabled>Stop</button>
+        <button id="btnGame" class="accent-btn" title="Analyse every move and classify Brilliant → Blunder">Review game</button>
+        <button id="btnUnload" class="ghost-btn" title="Quit the engine and free memory">Unload</button>
+      </div>
+      <div id="reviewProgress" class="progress-wrap" hidden>
+        <div id="reviewProgressBar" class="progress-bar"></div>
+      </div>
+      <ol id="pvs" class="pvs"></ol>
+    </div>
+
+    <!-- MOVES LIST -->
+    <div class="card moves-card">
+      <div class="card-head">
+        <h2>Move Sheet</h2>
+        <span id="moveCount" class="small">0 plies</span>
+      </div>
+      <div id="moves" class="moves-list" aria-label="Moves"></div>
+    </div>
+
+    <!-- CONNECT CHESS.COM / LICHESS ACCOUNT -->
+    <details class="card" id="acctCard" open>
+      <summary>Connect Chess.com / Lichess</summary>
+      <div class="row wrap">
+        <select id="acctSite" aria-label="Platform">
+          <option value="chess.com">Chess.com</option>
+          <option value="lichess">Lichess.org</option>
+        </select>
+        <input id="acctUser" class="acct-input" placeholder="Enter username" spellcheck="false" autocomplete="off">
+        <button id="btnLoadGames" class="primary">Load Games</button>
+      </div>
+      <div id="acctMsg" class="msg"></div>
+      <div id="acctGames" class="acct-games"></div>
+    </details>
+
+    <!-- POSITION SETUP -->
+    <details class="card" id="posCard" open>
+      <summary>Position &amp; PGN Import</summary>
       <label for="fenInput">FEN</label>
       <div class="row">
         <input id="fenInput" class="mono" spellcheck="false" placeholder="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1">
@@ -39,42 +214,19 @@
         <button id="btnReset" title="Standard starting position">Start</button>
       </div>
       <label for="pgnInput">PGN</label>
-      <textarea id="pgnInput" rows="4" spellcheck="false" placeholder="Paste a PGN game here, or load a .pgn file"></textarea>
-      <div class="row">
-        <button id="btnImport">Import PGN</button>
-        <input id="pgnFile" type="file" accept=".pgn,.txt,text/plain">
+      <textarea id="pgnInput" rows="3" spellcheck="false" placeholder="Paste a PGN game here, or upload a .pgn file"></textarea>
+      <div class="row wrap">
+        <button id="btnImport" class="primary">Import PGN</button>
+        <label class="file-btn">Load .pgn<input id="pgnFile" type="file" accept=".pgn,.txt,text/plain" hidden></label>
         <select id="gameSelect" hidden aria-label="Game in PGN"></select>
       </div>
       <div id="msg" class="msg" role="alert"></div>
-    </div>
+    </details>
 
-    <div class="card">
-      <h2>Analysis</h2>
-      <div class="row wrap">
-        <label>Mode
-          <select id="mode"><option value="depth">Depth</option><option value="time">Move time</option><option value="infinite">Infinite</option></select>
-        </label>
-        <label id="depthLbl">Depth <input id="depth" type="number" min="1" max="40" value="16"></label>
-        <label id="timeLbl" hidden>Seconds <input id="seconds" type="number" min="1" max="600" value="5"></label>
-        <label class="inline"><input id="follow" type="checkbox" checked> Re-analyse when position changes</label>
-      </div>
-      <div class="row">
-        <button id="btnStartA" class="primary">Start analysis</button>
-        <button id="btnStopA" disabled>Stop</button>
-        <button id="btnGame" title="Analyse every position of the imported game, one after another">Analyse whole game</button>
-        <button id="btnUnload" title="Quit the engine and free its memory">Unload engine</button>
-      </div>
-      <div class="result">
-        <div><span class="k">Best move</span> <span id="best" class="big mono">–</span></div>
-        <div><span class="k">Evaluation</span> <span id="evalTxt" class="big mono">–</span></div>
-        <div class="small" id="stats"></div>
-      </div>
-      <ol id="pvs" class="pvs"></ol>
-    </div>
-
-    <details class="card" id="cfg" open>
-      <summary>Engine configuration</summary>
-      <p class="small">Only options Patricia itself advertises are offered. Applied when the engine starts and live afterwards.</p>
+    <!-- ENGINE CONFIGURATION -->
+    <details class="card" id="cfg">
+      <summary>Engine Configuration</summary>
+      <p class="small">Only options Resick advertises are applied.</p>
       <div class="grid">
         <label>Hash (MB) <input id="o_Hash" type="number" min="1" max="512"></label>
         <label>Threads <input id="o_Threads" type="number" min="1" max="8"></label>

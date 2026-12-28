@@ -1,15 +1,20 @@
 {
   "manifest_version": 3,
-  "name": "Patricia Chess Assistant",
+  "name": "Resick Chess Assistant",
   "version": "2.1.0",
-  "description": "Reads the chess board on Chess.com or Lichess.org and highlights the engine's suggested destination square in red using Patricia (WebAssembly).",
+  "description": "Reads the chess board on Chess.com or Lichess.org and highlights the engine's suggested destination square in red using Resick (WebAssembly).",
   "icons": { "16": "icon.png", "48": "icon.png", "128": "icon.png" },
-  "action": { "default_title": "Toggle Patricia move suggestion on this board" },
+  "action": {
+    "default_title": "Resick Chess Assistant",
+    "default_popup": "popup.html",
+    "default_icon": { "16": "icon.png", "48": "icon.png", "128": "icon.png" }
+  },
   "background": { "service_worker": "js/background.js" },
   "permissions": ["offscreen", "scripting", "activeTab", "contextMenus", "storage"],
   "host_permissions": [
     "https://www.chess.com/*",
     "https://chess.com/*",
+    "https://api.chess.com/*",
     "https://lichess.org/*"
   ],
   "content_scripts": [

@@ -86,7 +86,11 @@
       } else if (line.startsWith('bestmove')) {
         const p = line.split(/\s+/);
         const s = this.search; this.search = null;
-        if (s) s.resolve({ bestmove: p[1], ponder: p[2] === 'ponder' ? p[3] : null, lines: s.lastByPv });
+        if (s) {
+          if (s.timer) clearTimeout(s.timer);
+          if (s.killTimer) clearTimeout(s.killTimer);
+          s.resolve({ bestmove: p[1], ponder: p[2] === 'ponder' ? p[3] : null, lines: s.lastByPv });
+        }
       }
       for (let i = this.waiters.length - 1; i >= 0; i--) {
         if (this.waiters[i].test(line)) { const w = this.waiters[i]; this.waiters.splice(i, 1); w.resolve(line); }
@@ -153,24 +157,64 @@
       if (limit.depth) goCmd += ' depth ' + Math.max(1, Math.floor(limit.depth));
       else if (limit.movetime) goCmd += ' movetime ' + Math.max(1, Math.floor(limit.movetime));
       else goCmd += ' infinite';
-      return new Promise((resolve) => {
-        this.search = { resolve, onInfo, lastByPv: {} };
-        this._send(posCmd);
-        this._send(goCmd);
+      return new Promise((resolve, reject) => {
+        const s = { resolve, reject, onInfo, lastByPv: {}, timer: null, killTimer: null };
+        this.search = s;
+        if (limit.movetime) {
+          const softMs = Math.max(12000, Math.floor(limit.movetime) + 10000);
+          s.timer = setTimeout(() => {
+            if (this.search !== s) return;
+            try { this._send('stop'); } catch (_) { /* ignore */ }
+            s.killTimer = setTimeout(() => {
+              if (this.search !== s) return;
+              this.search = null;
+              reject(new Error('Engine search timed out waiting for bestmove'));
+            }, 3000);
+          }, softMs);
+        }
+        try {
+          this._send(posCmd);
+          this._send(goCmd);
+        } catch (err) {
+          if (s.timer) clearTimeout(s.timer);
+          if (s.killTimer) clearTimeout(s.killTimer);
+          if (this.search === s) this.search = null;
+          reject(err);
+        }
       });
     }
 
     get searching() { return !!this.search; }
 
     /** Ask the engine to stop; the pending go() promise resolves with its bestmove. */
-    stop() { if (this.search) this._send('stop'); }
+    stop() { if (this.search) { try { this._send('stop'); } catch (_) { /* ignore */ } } }
+
+    /** Reject any pending search and waiters after a fatal worker error. */
+    abortPending(reason) {
+      const err = reason instanceof Error ? reason : new Error(String(reason || 'Engine aborted'));
+      if (this.search) {
+        const s = this.search; this.search = null;
+        if (s.timer) clearTimeout(s.timer);
+        if (s.killTimer) clearTimeout(s.killTimer);
+        if (s.reject) s.reject(err);
+        else s.resolve({ bestmove: null, aborted: true, lines: s.lastByPv });
+      }
+      for (const w of this.waiters.splice(0)) {
+        try { w.resolve(''); } catch (_) { /* ignore */ }
+      }
+    }
 
     /** `quit` then close the transport. */
     quit() {
       if (this.closed) return;
       try { this.t.send('quit'); } catch (e) { /* transport already gone */ }
       this.closed = true;
-      if (this.search) { const s = this.search; this.search = null; s.resolve({ bestmove: null, aborted: true, lines: s.lastByPv }); }
+      if (this.search) {
+        const s = this.search; this.search = null;
+        if (s.timer) clearTimeout(s.timer);
+        if (s.killTimer) clearTimeout(s.killTimer);
+        s.resolve({ bestmove: null, aborted: true, lines: s.lastByPv });
+      }
       for (const w of this.waiters.splice(0)) w.resolve('');
       setTimeout(() => this.t.close(), 50);
     }

@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Resick Chess Assistant</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    width: 270px;
+    padding: 14px;
+    background: radial-gradient(240px 180px at 80% -10%, rgba(255, 191, 0, 0.18), transparent 65%), #0a0a0b;
+    color: #f7f5ee;
+    font: 13.5px/1.4 "Inter", system-ui, -apple-system, sans-serif;
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .head img {
+    width: 38px;
+    height: 38px;
+    object-fit: contain;
+    filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.6));
+  }
+  .title { font-size: 16px; font-weight: 800; letter-spacing: -0.02em; }
+  .title span { color: #ffbf00; }
+  .sub { font-size: 10.5px; color: #a6a293; text-transform: uppercase; letter-spacing: 0.05em; }
+  .btn {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 10px 12px;
+    margin-top: 8px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 191, 0, 0.2);
+    background: rgba(255, 255, 255, 0.04);
+    color: #f7f5ee;
+    font: inherit;
+    font-weight: 650;
+    cursor: pointer;
+    transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+  }
+  .btn:hover:not(:disabled) {
+    border-color: #ffbf00;
+    background: rgba(255, 191, 0, 0.14);
+    transform: translateY(-1px);
+  }
+  .btn:disabled { opacity: 0.45; cursor: default; }
+  .btn.primary {
+    background: linear-gradient(135deg, #ffbf00, #d9a000);
+    border-color: rgba(255, 232, 133, 0.5);
+    color: #0b0b0c;
+    font-weight: 800;
+    box-shadow: 0 4px 14px rgba(255, 191, 0, 0.28);
+  }
+  .btn.active {
+    background: rgba(255, 191, 0, 0.22);
+    border-color: #ffbf00;
+    color: #ffd24d;
+  }
+  .pill {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.28);
+  }
+  .hint {
+    margin: 10px 0 0;
+    font-size: 11px;
+    color: #a6a293;
+    min-height: 1.2em;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+  <div class="head">
+    <img src="icon.png" alt="Resick">
+    <div>
+      <div class="title">Resick <span>Studio</span></div>
+      <div class="sub">Chess Assistant</div>
+    </div>
+  </div>
+
+  <button id="btnOffline" class="btn primary" type="button">
+    <span>Offline Analysis</span>
+    <span class="pill">Open ↗</span>
+  </button>
+
+  <button id="btnLive" class="btn" type="button">
+    <span>Live Board Suggestion</span>
+    <span id="livePill" class="pill">OFF</span>
+  </button>
+
+  <p id="hint" class="hint"></p>
+
+  <script src="js/popup.js"></script>
+</body>
+</html>
