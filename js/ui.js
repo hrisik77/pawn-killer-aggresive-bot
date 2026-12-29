@@ -34,6 +34,14 @@
   let autoPlayTimer = null;
   let lastBest = null;
   let settings = loadSettings();
+  let selectedSq = -1;
+  let legalForSelected = [];
+  let dragFromSq = -1;
+  let exploreMode = false;
+  let exploreStack = [];       // [{ fen, san, uci }] starting from the branch point
+  let exploreCursor = 0;       // index inside exploreStack
+  let exploreReturnCursor = 0; // game cursor to restore when leaving explore mode
+  let lastSlideAt = 0;
   const AUTO_PAUSE_CLASSES = new Set(['brilliant', 'inaccuracy', 'mistake', 'blunder']);
 
   /* ---------- Custom Move Sound Effects ---------- */
@@ -601,26 +609,163 @@
     return slides;
   }
 
-  function renderBoard(bestHl, withFx) {
+  function currentPosObj() {
+    if (exploreMode && exploreStack[exploreCursor]) return exploreStack[exploreCursor];
+    return positions[cursor];
+  }
+
+  function clearSelection() {
+    selectedSq = -1;
+    legalForSelected = [];
+  }
+
+  function exitExploreMode(shouldRender = true) {
+    if (!exploreMode) return;
+    exploreMode = false;
+    exploreStack = [];
+    exploreCursor = 0;
+    clearSelection();
+    if ($('btnBackToGame')) $('btnBackToGame').hidden = true;
+    if (shouldRender) goTo(exploreReturnCursor, false);
+  }
+
+  function playInteractiveMove(fromSq, toSq, fromDrag) {
+    const pos = currentPosObj();
+    const st = C.parseFen(pos.fen);
+    const legal = C.legalMoves(st);
+    const candidates = legal.filter((m) => m.from === fromSq && m.to === toSq);
+    if (!candidates.length) return false;
+    // Prefer queen promotion for quick interactive exploration
+    const move = candidates.find((m) => m.promo === 'Q') || candidates[0];
+    const uci = C.moveToUci(move);
+    const san = C.moveToSan(st, move, legal);
+    const nextSt = C.applyMove(st, move);
+    const nextFen = C.toFen(nextSt);
+
+    stopAutoPlay();
+    clearSelection();
+
+    // If not exploring and user played the exact next move of the game, just advance
+    if (!exploreMode && cursor + 1 < positions.length && positions[cursor + 1].uci === uci) {
+      if (fromDrag) {
+        // Already dragged to destination — don't replay a redundant slide from origin
+        goTo(cursor + 1, false);
+        playSlideSound(Boolean(san && san.includes('x')));
+      } else {
+        goTo(cursor + 1, true);
+      }
+      return true;
+    }
+
+    // Enter or continue non-destructive exploration mode
+    if (!exploreMode) {
+      exploreMode = true;
+      exploreReturnCursor = cursor;
+      exploreStack = [{ fen: pos.fen, san: pos.san, uci: pos.uci }];
+      exploreCursor = 0;
+    } else {
+      exploreStack = exploreStack.slice(0, exploreCursor + 1);
+    }
+
+    exploreStack.push({ fen: nextFen, san, uci });
+    exploreCursor = exploreStack.length - 1;
+    lastLiveArrows = [];
+    lastBest = null;
+    if ($('btnBackToGame')) $('btnBackToGame').hidden = false;
+
+    const isCap = Boolean(san && san.includes('x'));
+    setPatriciaMood('idle', 'Exploring');
+    $('patComment').textContent = 'Trying ' + san + '… Click “↩ Back to game” anytime to return.';
+    if ($('moveClassPill')) $('moveClassPill').hidden = true;
+    if ($('moveLoss')) { $('moveLoss').textContent = '–'; $('moveLoss').style.color = ''; }
+    if ($('btnReplayFx')) $('btnReplayFx').hidden = true;
+
+    const slideArg = fromDrag ? null : { from: fromSq, to: toSq };
+    // Include castling rook slide on interactive click-to-move
+    if (slideArg && move.castle) {
+      const rank = fromSq & 0x70;
+      const ks = move.castle === 'K';
+      slideArg.rookFrom = rank + (ks ? 7 : 0);
+      slideArg.rookTo = rank + (ks ? 5 : 3);
+    }
+    renderBoard(null, false, slideArg);
+    playSlideSound(isCap);
+
+    // Automatically run a quick engine check on the explored position when not reviewing
+    if (!gameRun) {
+      const my = ++runToken;
+      const expFen = nextFen;
+      const expSt = C.parseFen(expFen);
+      const status = C.gameStatus(expSt);
+      if (status === 'checkmate') {
+        const winner = expSt.turn === 'w' ? 'Black wins by checkmate' : 'White wins by checkmate';
+        setPatriciaMood('checkmate', 'Checkmate');
+        triggerEndFx('checkmate', winner);
+        playMateSound();
+      } else if (status !== 'stalemate') {
+        engine.analyse({ fen: expFen }, { movetime: 220 }, (_info, byPv) => {
+          if (my === runToken && exploreMode && currentPosObj().fen === expFen) showInfo(expSt, byPv);
+        }).then((r) => {
+          if (my === runToken && exploreMode && currentPosObj().fen === expFen && r.lines && r.lines[1]) {
+            showInfo(expSt, r.lines);
+          }
+        }).catch(() => {});
+      }
+    }
+    return true;
+  }
+
+  function handleSquareClick(sq, st) {
+    if (selectedSq >= 0) {
+      const isTarget = legalForSelected.some((m) => m.to === sq);
+      if (isTarget) {
+        playInteractiveMove(selectedSq, sq);
+        return;
+      }
+    }
+    const piece = st.b[sq];
+    const isMine = piece && ((st.turn === 'w' && piece === piece.toUpperCase()) || (st.turn === 'b' && piece === piece.toLowerCase()));
+    if (isMine && sq !== selectedSq) {
+      selectedSq = sq;
+      legalForSelected = C.legalMoves(st).filter((m) => m.from === sq);
+    } else {
+      clearSelection();
+    }
+    renderBoard(null, false);
+  }
+
+  function renderBoard(bestHl, withFx, manualSlide) {
     // Always clear previous overlays/banners/shake so stepping away dismisses them
     $('fxLayer').textContent = '';
     $('boardFlash').className = 'board-flash';
     $('boardStage').classList.remove('shake-blunder');
 
-    const pos = positions[cursor];
+    const pos = currentPosObj();
     const st = C.parseFen(pos.fen);
     const status = C.gameStatus(st);
     const matedKingSq = status === 'checkmate' ? findKingSq(st, st.turn) : -1;
-    const isFinalWin = cursor > 0 && cursor === positions.length - 1 && (gameResult === '1-0' || gameResult === '0-1');
-    const slides = withFx ? computeSlideMoves(prevCursor, cursor) : new Map();
+    const isFinalWin = !exploreMode && cursor > 0 && cursor === positions.length - 1 && (gameResult === '1-0' || gameResult === '0-1');
+    const slides = manualSlide
+      ? (() => {
+          const m = new Map([[manualSlide.to, manualSlide.from]]);
+          if (manualSlide.rookFrom !== undefined && manualSlide.rookTo !== undefined) {
+            m.set(manualSlide.rookTo, manualSlide.rookFrom);
+          }
+          return m;
+        })()
+      : (withFx && !exploreMode ? computeSlideMoves(prevCursor, cursor) : new Map());
     const pendingSlides = [];
     const b = $('board');
+    const boardRect = b.getBoundingClientRect();
+    const sqPx = boardRect.width > 0 ? boardRect.width / 8 : 80;
     b.textContent = '';
 
     const lastUci = pos.uci;
     const lastFrom = lastUci ? C.sqFrom(lastUci.slice(0, 2)) : -1;
     const lastTo = lastUci ? C.sqFrom(lastUci.slice(2, 4)) : -1;
-    const cls = cursor > 0 ? gameClass[cursor] : null;
+    const cls = (!exploreMode && cursor > 0) ? gameClass[cursor] : null;
+    const targetSet = new Map();
+    for (const m of legalForSelected) targetSet.set(m.to, Boolean(st.b[m.to] || m.ep));
 
     for (let i = 0; i < 64; i++) {
       const r = flipped ? i >> 3 : 7 - (i >> 3);
@@ -628,9 +773,11 @@
       const sq = r * 16 + f;
       const d = document.createElement('div');
       d.className = 'sq ' + ((r + f) % 2 ? 'l' : 'd');
+      d.dataset.sq = String(sq);
 
       if (sq === lastFrom || sq === lastTo) d.classList.add('hl');
       if (bestHl && (bestHl.from === sq || bestHl.to === sq)) d.classList.add('hl-best');
+      if (sq === selectedSq) d.classList.add('sq-selected');
       if (sq === matedKingSq) {
         d.classList.add('sq-mated');
       } else if (cls && sq === lastTo) {
@@ -652,43 +799,107 @@
       }
 
       const p = st.b[sq];
+      const isTurnPiece = p && ((st.turn === 'w' && p === p.toUpperCase()) || (st.turn === 'b' && p === p.toLowerCase()));
+      if (isTurnPiece) d.classList.add('draggable-piece');
+
       if (p && PIECE_IMG[p]) {
         const im = document.createElement('img');
         im.className = 'piece-img';
         im.src = PIECE_IMG[p];
         im.alt = p;
-        im.draggable = false;
+        im.draggable = Boolean(isTurnPiece);
+        if (isTurnPiece) {
+          im.addEventListener('dragstart', (ev) => {
+            dragFromSq = sq;
+            selectedSq = sq;
+            legalForSelected = C.legalMoves(st).filter((m) => m.from === sq);
+            if (ev.dataTransfer) {
+              ev.dataTransfer.setData('text/plain', String(sq));
+              ev.dataTransfer.effectAllowed = 'move';
+            }
+            // Show dots after drag starts
+            setTimeout(() => {
+              for (const m of legalForSelected) {
+                const tEl = b.querySelector('[data-sq="' + m.to + '"]');
+                if (tEl && !tEl.querySelector('.move-dot, .move-ring')) {
+                  const dot = document.createElement('span');
+                  dot.className = (st.b[m.to] || m.ep) ? 'move-ring' : 'move-dot';
+                  tEl.appendChild(dot);
+                }
+              }
+            }, 0);
+          });
+          im.addEventListener('dragend', () => {
+            dragFromSq = -1;
+            b.querySelectorAll('.sq-drop-hover').forEach((el) => el.classList.remove('sq-drop-hover'));
+          });
+        }
         if (slides.has(sq)) {
           const srcG = sqToGrid(slides.get(sq));
           const dstG = sqToGrid(sq);
-          const dxPct = (srcG.col - dstG.col) * 100;
-          const dyPct = (srcG.row - dstG.row) * 100;
-          im.style.transform = 'translate(' + dxPct + '%, ' + dyPct + '%)';
+          const dxPx = (srcG.col - dstG.col) * sqPx;
+          const dyPx = (srcG.row - dstG.row) * sqPx;
+          im.dataset.startTx = 'translate3d(' + dxPx.toFixed(1) + 'px, ' + dyPx.toFixed(1) + 'px, 0)';
           pendingSlides.push(im);
         }
         d.appendChild(im);
       }
+
+      if (targetSet.has(sq)) {
+        const marker = document.createElement('span');
+        marker.className = targetSet.get(sq) ? 'move-ring' : 'move-dot';
+        d.appendChild(marker);
+      }
+
+      d.addEventListener('click', () => handleSquareClick(sq, st));
+      d.addEventListener('dragover', (ev) => {
+        if (dragFromSq < 0) return;
+        if (legalForSelected.some((m) => m.to === sq)) {
+          ev.preventDefault();
+          d.classList.add('sq-drop-hover');
+        }
+      });
+      d.addEventListener('dragleave', () => d.classList.remove('sq-drop-hover'));
+      d.addEventListener('drop', (ev) => {
+        ev.preventDefault();
+        d.classList.remove('sq-drop-hover');
+        const from = dragFromSq >= 0 ? dragFromSq : Number(ev.dataTransfer && ev.dataTransfer.getData('text/plain'));
+        dragFromSq = -1;
+        if (Number.isFinite(from) && from >= 0) playInteractiveMove(from, sq, true);
+      });
+
       b.appendChild(d);
     }
 
     if (pendingSlides.length) {
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          for (const im of pendingSlides) {
-            im.classList.add('piece-sliding');
-            im.style.transform = 'translate(0, 0)';
-          }
-        });
-      });
+      const nowMs = performance.now();
+      const fastStep = (nowMs - lastSlideAt) < 220;
+      lastSlideAt = nowMs;
+      const dur = fastStep ? 130 : 200;
+      for (const im of pendingSlides) {
+        const startTransform = im.dataset.startTx;
+        if (!startTransform) continue;
+        im.style.zIndex = '8';
+        if (typeof im.animate === 'function') {
+          const anim = im.animate(
+            [
+              { transform: startTransform, filter: 'drop-shadow(0 8px 14px rgba(0, 0, 0, 0.45))' },
+              { transform: 'translate3d(0, 0, 0)', filter: 'drop-shadow(0 2px 3px rgba(0, 0, 0, 0.35))' },
+            ],
+            { duration: dur, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'none' }
+          );
+          anim.onfinish = () => { im.style.zIndex = ''; };
+        }
+      }
     }
 
-    const didMove = withFx && slides.size > 0;
+    const didMove = withFx && slides.size > 0 && !exploreMode;
     const isCaptureMove = Boolean(pos.san && pos.san.includes('x'));
-    prevCursor = cursor;
+    if (!exploreMode) prevCursor = cursor;
     $('fenNow').textContent = pos.fen;
     $('fenInput').value = pos.fen;
     if ($('turnPill')) {
-      $('turnPill').textContent = st.turn === 'w' ? 'White to move' : 'Black to move';
+      $('turnPill').textContent = (st.turn === 'w' ? 'White to move' : 'Black to move') + (exploreMode ? ' · Exploring' : '');
       $('turnPill').className = 'turn-pill ' + st.turn;
     }
 
@@ -696,38 +907,40 @@
     // what they SHOULD have played (on the previous board position) so the arrow
     // matches Resick's commentary instead of confusingly showing the opponent's reply.
     const isErrorMove = cls && (cls.key === 'inaccuracy' || cls.key === 'mistake' || cls.key === 'blunder');
-    const reviewArrowUci = isErrorMove && gameBest[cursor - 1]
-      ? gameBest[cursor - 1]
-      : (lastBest || gameBest[cursor] || null);
-    if (isErrorMove && gameBest[cursor - 1] && !lastLiveArrows.length) {
+    const reviewArrowUci = exploreMode
+      ? (lastBest || null)
+      : (isErrorMove && gameBest[cursor - 1]
+          ? gameBest[cursor - 1]
+          : (lastBest || gameBest[cursor] || null));
+    if (!exploreMode && isErrorMove && gameBest[cursor - 1] && !lastLiveArrows.length) {
       renderArrows([{ uci: gameBest[cursor - 1], color: 'rgba(129, 182, 76, 0.92)', width: 15 }]);
     } else {
       renderArrow(reviewArrowUci);
     }
     renderSqBadge(lastUci, cls);
-    if (withFx && status === 'checkmate') {
+    if (withFx && !exploreMode && status === 'checkmate') {
       const winner = st.turn === 'w' ? 'Black wins by checkmate' : 'White wins by checkmate';
       setPatriciaMood('checkmate', 'Checkmate');
       $('patComment').textContent = 'Checkmate! ' + winner + '. What a satisfying end... hehe.';
       $('btnReplayFx').hidden = false;
       triggerEndFx('checkmate', winner);
       playMateSound();
-    } else if (withFx && isFinalWin) {
+    } else if (withFx && !exploreMode && isFinalWin) {
       const winner = gameResult === '1-0' ? 'White wins!' : 'Black wins!';
       setPatriciaMood('checkmate', 'Victory');
       $('patComment').textContent = winner + ' Another game finishes under the moonlight.';
       $('btnReplayFx').hidden = false;
       triggerEndFx('win', winner);
       playMateSound();
-    } else if (withFx && cls && cls.key === 'brilliant') {
+    } else if (withFx && !exploreMode && cls && cls.key === 'brilliant') {
       triggerMoveFx(lastUci, cls);
       playCustomSound('brilliant', playBrilliantSound);
-    } else if (withFx && cls && cls.key === 'blunder') {
+    } else if (withFx && !exploreMode && cls && cls.key === 'blunder') {
       triggerMoveFx(lastUci, cls);
       playCustomSound('blunder', playBlunderSound);
-    } else if (withFx && cls && cls.key === 'mistake') {
+    } else if (withFx && !exploreMode && cls && cls.key === 'mistake') {
       playCustomSound('mistake', () => playSlideSound(isCaptureMove));
-    } else if (withFx && cls && cls.key === 'inaccuracy') {
+    } else if (withFx && !exploreMode && cls && cls.key === 'inaccuracy') {
       playCustomSound('inaccuracy', () => playSlideSound(isCaptureMove));
     } else if (didMove) {
       stopCustomSound();
@@ -1083,9 +1296,10 @@
       btn.append(main, meta);
       btn.addEventListener('click', () => {
         stopAutoPlay();
+        flipped = g.black.toLowerCase() === meLower;
         $('pgnInput').value = g.pgn;
         importPgn(g.pgn);
-        acctSay('Loaded: ' + g.white + ' vs ' + g.black, 'ok');
+        acctSay('Loaded (' + (flipped ? 'Black' : 'White') + ' POV): ' + g.white + ' vs ' + g.black, 'ok');
       });
       box.appendChild(btn);
     }
@@ -1191,6 +1405,13 @@
 
   /* ---------- navigation ---------- */
   function goTo(i, triggerFx = true) {
+    if (exploreMode) {
+      exploreMode = false;
+      exploreStack = [];
+      exploreCursor = 0;
+      if ($('btnBackToGame')) $('btnBackToGame').hidden = true;
+    }
+    clearSelection();
     i = clamp(i, 0, positions.length - 1);
     cursor = i;
     lastLiveArrows = [];
@@ -1280,6 +1501,12 @@
     try {
       const g = C.replayGame(parsedGames[i]);
       const hdr = (parsedGames[i] && parsedGames[i].headers) || {};
+      const connectedUser = ($('acctUser') && $('acctUser').value.trim().toLowerCase()) || '';
+      if (connectedUser && hdr.Black && String(hdr.Black).toLowerCase() === connectedUser) {
+        flipped = true;
+      } else if (connectedUser && hdr.White && String(hdr.White).toLowerCase() === connectedUser) {
+        flipped = false;
+      }
       const wElo = Number(hdr.WhiteElo);
       const bElo = Number(hdr.BlackElo);
       gameElos = {
@@ -1503,9 +1730,34 @@
       setPatriciaMood('idle', 'Resting');
       say('Engine unloaded; it will wake up on demand.');
     });
+    if ($('btnBackToGame')) $('btnBackToGame').addEventListener('click', () => exitExploreMode(true));
     $('btnStart').addEventListener('click', () => { stopAutoPlay(); goTo(0, false); });
-    $('btnPrev').addEventListener('click', () => { stopAutoPlay(); goTo(cursor - 1, true); });
-    $('btnNext').addEventListener('click', () => { stopAutoPlay(); goTo(cursor + 1, true); });
+    $('btnPrev').addEventListener('click', () => {
+      stopAutoPlay();
+      if (exploreMode) {
+        if (exploreCursor > 0) {
+          exploreCursor--;
+          clearSelection();
+          renderBoard(null, false);
+        } else {
+          exitExploreMode(true);
+        }
+        return;
+      }
+      goTo(cursor - 1, true);
+    });
+    $('btnNext').addEventListener('click', () => {
+      stopAutoPlay();
+      if (exploreMode) {
+        if (exploreCursor + 1 < exploreStack.length) {
+          exploreCursor++;
+          clearSelection();
+          renderBoard(null, false);
+        }
+        return;
+      }
+      goTo(cursor + 1, true);
+    });
     $('btnEnd').addEventListener('click', () => { stopAutoPlay(); goTo(positions.length - 1, true); });
     if ($('btnAutoPlay')) $('btnAutoPlay').addEventListener('click', toggleAutoPlay);
     if ($('btnLoadGames')) $('btnLoadGames').addEventListener('click', loadAccountGames);

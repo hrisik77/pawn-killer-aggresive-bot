@@ -57,10 +57,21 @@
     font-weight: 800;
     box-shadow: 0 4px 14px rgba(255, 191, 0, 0.28);
   }
+  .btn.available {
+    background: rgba(46, 160, 67, 0.2);
+    border-color: #2ea043;
+    color: #c2f5cd;
+    box-shadow: 0 0 10px rgba(46, 160, 67, 0.22);
+  }
+  .btn.available:hover:not(:disabled) {
+    background: rgba(46, 160, 67, 0.3);
+    border-color: #3fb950;
+  }
   .btn.active {
-    background: rgba(255, 191, 0, 0.22);
-    border-color: #ffbf00;
-    color: #ffd24d;
+    background: rgba(46, 160, 67, 0.36);
+    border-color: #3fb950;
+    color: #e8ffed;
+    box-shadow: 0 0 14px rgba(63, 185, 80, 0.38);
   }
   .pill {
     font-size: 10px;

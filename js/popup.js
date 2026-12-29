@@ -10,10 +10,11 @@ let currentTab = null;
 
 function renderLiveState(active, supported) {
   btnLive.disabled = !supported;
+  btnLive.classList.toggle('available', Boolean(supported && !active));
   btnLive.classList.toggle('active', Boolean(active && supported));
-  livePill.textContent = !supported ? 'N/A' : active ? 'ON' : 'OFF';
+  livePill.textContent = !supported ? 'N/A' : active ? 'ON' : 'READY';
   hint.textContent = supported
-    ? (active ? 'Highlighting best moves on this board.' : 'Click to highlight moves on this board.')
+    ? (active ? 'Highlighting best moves on this board.' : 'Board detected — click to enable live suggestions.')
     : 'Open Chess.com or Lichess for live suggestions.';
 }
 
